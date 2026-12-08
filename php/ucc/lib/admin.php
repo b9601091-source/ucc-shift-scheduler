@@ -7,6 +7,7 @@ function apiRosterAdd($p = []) {
   if ($d = requireAdmin_($p, 'roster')) return $d;
   $name = str_($p['name'] ?? '');
   if ($name === '') return ['ok' => false, 'msg' => '請輸入姓名'];
+  if (preg_match('/[|<>"\'&]/', $name)) return ['ok' => false, 'msg' => '姓名不能含 | < > " \' & 這些符號'];
   if (ulen_($name) > 12) return ['ok' => false, 'msg' => '姓名太長了'];
   if (in_array($name, rosterNames_(), true)) return ['ok' => false, 'msg' => '名單裡已經有「' . $name . '」'];
   $months = affectedMonths_();
@@ -50,6 +51,7 @@ function apiRosterRemove($p = []) {
     x_('DELETE FROM users WHERE name = ?', [$name]);
     x_('DELETE FROM sso WHERE name = ?', [$name]);
     clearFail_($name);
+    portalForget_($name); portalSync_();
     log_('移除排班人員', implode('、', $done), '', '', $name, '（操作者 ' . actorOf_($p) . '）');
     return ['ok' => true, 'msg' => '已將 ' . $name . ' 移出順位：' . (implode('、', $done) ?: '（沒有月份需要改）') . '。歷史月份的紀錄不受影響'];
   });
@@ -58,7 +60,7 @@ function apiRosterRemove($p = []) {
 /* ================= 管理人員（不參與排班的個人帳號；只有超級管理者能增減） ================= */
 function apiStaffAdd($p = []) {
   if ($d = requireSuper_($p)) return $d;
-  $name = preg_replace('/\s+/u', '', str_replace(['<', '>'], '', str_($p['name'] ?? '')));
+  $name = preg_replace('/\s+/u', '', str_replace(['<', '>', '|', '"', "'", '&'], '', str_($p['name'] ?? '')));
   $title = trim(str_replace(['<', '>', '（', '）', '(', ')'], '', str_($p['title'] ?? '')));
   if ($name === '') return ['ok' => false, 'msg' => '請輸入姓名'];
   if (ulen_($name) > 12) return ['ok' => false, 'msg' => '姓名太長了'];
@@ -91,6 +93,7 @@ function apiStaffRemove($p = []) {
     x_('DELETE FROM users WHERE name = ?', [$name]);
     x_('DELETE FROM sso WHERE name = ?', [$name]);
     clearFail_($name);
+    portalForget_($name); portalSync_();
     log_('移除管理人員', '', '', '', $name, '（操作者 ' . actorOf_($p) . '）');
     return ['ok' => true, 'msg' => '已移除管理人員 ' . $name . '，他的密碼、授權與快速登入綁定一併清除'];
   });
@@ -110,7 +113,7 @@ function exportAll_() {
     $months[] = ['name' => $mn, 'days' => array_values($days), 'order' => array_map(function ($o) { return ['seq' => $o['seq'], 'name' => $o['name'], 'done' => $o['done']]; }, order_($mn)), 'notes' => notes_($mn)];
   }
   $props = [];
-  foreach (qa_('SELECT k, v FROM _props') as $r) if (in_array($r['k'], ['AUTH_SECRET', 'LOCK', 'UI_OVERRIDE', 'STAFF_EXTRA'], true) || strpos($r['k'], 'OPEN_DAYS_BATCH_') === 0) $props[$r['k']] = $r['v'];
+  foreach (qa_('SELECT k, v FROM _props') as $r) if (in_array($r['k'], ['AUTH_SECRET', 'LOCK', 'UI_OVERRIDE', 'STAFF_EXTRA', 'PORTAL_MAP'], true) || strpos($r['k'], 'OPEN_DAYS_BATCH_') === 0) $props[$r['k']] = $r['v'];
   foreach (qa_('SELECT name, pw_hash, perms FROM users') as $u) {
     if (str_($u['pw_hash']) !== '') $props['pw_' . $u['name']] = $u['pw_hash'];
     if (str_($u['perms']) !== '') $props['perm_' . $u['name']] = $u['perms'];
@@ -152,7 +155,7 @@ function importAll_($j, $replace) {
       }
     }
     foreach (array_values((array)($mo['order'] ?? [])) as $i => $o) {
-      $nm = str_($o['name'] ?? ''); $seq = str_($o['seq'] ?? '');
+      $nm = str_replace('|', '', str_($o['name'] ?? '')); $seq = str_($o['seq'] ?? '');   // 1.5.0：姓名不可含 |（token 欄位分隔）
       if ($nm === '' && $seq === '') continue;
       x_('INSERT OR REPLACE INTO roster (month, pos, seq, name, done) VALUES (?,?,?,?,?)', [$name, $i + 1, $seq, $nm, !empty($o['done']) ? 1 : 0]);
       $n['roster']++;
@@ -172,6 +175,7 @@ function importAll_($j, $replace) {
   if (!empty($props['LOCK'])) setProp_('LOCK', (string)$props['LOCK']);
   if (!empty($props['UI_OVERRIDE'])) setProp_('UI_OVERRIDE', (string)$props['UI_OVERRIDE']);
   if (!empty($props['STAFF_EXTRA'])) setProp_('STAFF_EXTRA', (string)$props['STAFF_EXTRA']);
+  if (!empty($props['PORTAL_MAP'])) setProp_('PORTAL_MAP', (string)$props['PORTAL_MAP']);   // 1.5.0 會員專區對照
   foreach ($props as $k => $v) if (strpos((string)$k, 'OPEN_DAYS_BATCH_') === 0) setProp_((string)$k, (string)$v);
   $users = [];
   foreach ($props as $k => $v) {
@@ -188,6 +192,7 @@ function importAll_($j, $replace) {
     x_('INSERT INTO log (ts, action, month, iso, shift, name, note) VALUES (?,?,?,?,?,?,?)', [str_($l['ts'] ?? ($l['時間'] ?? '')), str_($l['action'] ?? ''), str_($l['month'] ?? ''), str_($l['iso'] ?? ''), str_($l['shift'] ?? ''), str_($l['name'] ?? ''), str_($l['note'] ?? '')]);
     $n['log']++;
   }
+  portalSync_(true);
   return $n;
 }
 function apiImportAll($p = []) {

@@ -185,6 +185,18 @@
   .btn.sso.google{background:#fff;color:#333;border:1px solid #c9ced6}
   .btn.sso .lg{display:inline-block;width:20px;height:20px;border-radius:50%;background:#fff;color:#06C755;font-weight:800;font-size:12px;line-height:20px;text-align:center}
   .btn.sso.google .lg{background:#fff;color:#4285f4;border:1px solid #ddd}
+  /* 外部入口登入（PHP 版 1.5.0：會員專區／會務後台）：後端 bootstrap 帶 portal 才顯示 */
+  .btn.portal{display:flex;align-items:center;justify-content:center;width:100%;height:46px;box-sizing:border-box;
+              margin-top:14px;font-size:15.5px;text-decoration:none;white-space:nowrap}
+  .portalhint{font-size:12.5px;color:var(--sub);margin-top:7px;line-height:1.6}
+  .loginbox.nopw .pwonly{display:none !important}
+  .portalbar{margin:12px 0 -2px;font-size:14px}
+  .portalbar a{color:var(--brand-d);font-weight:700;text-decoration:none;white-space:nowrap}
+  .pmap{max-width:460px}
+  .pmap .pmsum{font-size:12.5px;color:var(--sub);margin-bottom:2px}
+  .pmap .rrow .rnm{flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pmap .rrow input{flex:1 1 6em;width:6em;max-width:10em;min-width:0;height:30px;box-sizing:border-box;font-size:13px;padding:0 6px;margin-left:auto}
+  .pmap .rrow button{flex:none}
   .ssorow{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:13.5px}
   .ssorow .nm{flex:1}
   .ssorow .btn{font-size:12.5px;padding:5px 11px}
@@ -383,14 +395,19 @@
     <div class="card loginbox">
       <h2>請先登入</h2>
       <div style="font-size:13px;color:var(--sub)" id="loginScope"></div>
-      <label class="lb">使用者</label>
-      <select id="loginSeq" style="width:100%"><option value="">▼ 請選擇使用者</option></select>
-      <label class="lb">密碼</label>
-      <input type="password" id="loginPw" style="width:100%" inputmode="numeric"
+      <div id="portalBox" style="display:none">
+        <a class="btn big portal" id="portalGo" href="#">從入口網站登入</a>
+        <div class="portalhint" id="portalHint"></div>
+        <div class="ssoOr pwonly"><span>或用排班系統密碼登入</span></div>
+      </div>
+      <label class="lb pwonly">使用者</label>
+      <select id="loginSeq" class="pwonly" style="width:100%"><option value="">▼ 請選擇使用者</option></select>
+      <label class="lb pwonly">密碼</label>
+      <input type="password" id="loginPw" class="pwonly" style="width:100%" inputmode="numeric"
              pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="4~6 位數字">
       <div class="err" id="loginMsg" style="display:none"></div>
-      <button class="btn big" id="btnLogin" style="width:100%;margin-top:14px">登入</button>
-      <div id="ssoBox" style="display:none">
+      <button class="btn big pwonly" id="btnLogin" style="width:100%;margin-top:14px">登入</button>
+      <div id="ssoBox" class="pwonly" style="display:none">
         <div class="ssoOr"><span>或用綁定過的帳號直接登入</span></div>
         <button type="button" class="btn sso line" id="ssoLine" style="display:none">用 LINE 登入</button>
         <button type="button" class="btn sso google" id="ssoGoogle" style="display:none">用 Google 登入</button>
@@ -400,6 +417,7 @@
   </div>
 
   <div id="app" style="display:none">
+  <div class="portalbar" id="portalBar" style="display:none"><a id="portalBack" href="#">← 回入口網站</a></div>
   <div class="pwtip" id="pwTip" style="display:none">
     <span>🔓 你還在用預設密碼 <b id="pwDefault">—</b>，任何人都能用你的名字登入。</span>
     <button class="btn sm" id="btnChgPw2">現在改密碼</button>
@@ -541,6 +559,11 @@
               </div>
               <div class="hint">新人放在順位最後、代號接著編；移除會從<b>本月起所有已建立的月份分頁</b>拿掉（歷史月份不動），
                 該員若還有班要先取消。加入後請通知本人用預設密碼登入。</div>
+            </div></details>
+
+            <details class="sub" data-perm="roster" id="portalSub" style="display:none"><summary id="portalSubTitle">入口網站對照</summary><div class="subbody">
+              <div class="rlist pmap" id="portalList">—</div>
+              <div class="hint" id="portalSubHint"></div>
             </div></details>
 
             <details class="sub" data-perm="grant" id="staffSub"><summary>管理人員</summary><div class="subbody">
@@ -1049,8 +1072,9 @@ function render(){
 /* ===================== 登入 ===================== */
 var PWATTR = ' inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"';
 function showLogin(msg){
-  S.token=''; S.me=''; S.data=null;
-  try{ localStorage.removeItem('ucc_tok'); }catch(e){}
+  S.token=''; S.me=''; S.data=null; S.via='';
+  try{ localStorage.removeItem('ucc_tok'); localStorage.removeItem('ucc_via'); }catch(e){}
+  if($('portalBar')) $('portalBar').style.display='none';
   $('app').style.display='none';
   $('picker').style.display='none';
   $('login').style.display='';
@@ -1058,8 +1082,9 @@ function showLogin(msg){
   else { $('loginMsg').style.display='none'; }
 }
 function afterLogin(r){
-  S.token=r.token; S.me=r.name; S.isDefaultPw=!!r.isDefault; S.readOnly=!!r.readOnly;
-  try{ localStorage.setItem('ucc_tok', r.token); }catch(e){}
+  S.token=r.token; S.me=r.name; S.isDefaultPw=!!r.isDefault; S.readOnly=!!r.readOnly; S.via='';
+  try{ localStorage.setItem('ucc_tok', r.token); localStorage.removeItem('ucc_via'); }catch(e){}
+  syncPortalBar();
   $('login').style.display='none';
   $('app').style.display='';
   $('picker').style.display='';
@@ -1280,7 +1305,8 @@ function applyMonth(d, m){
     syncSubs();
     if(!S.perms.openday && S.editOpen){ S.editOpen=false; }
     $('whoName').textContent=S.me;
-    $('pwTip').style.display = S.isDefaultPw ? '' : 'none';
+    $('pwTip').style.display = (S.isDefaultPw && !S.via) ? '' : 'none';   // 從入口網站進來的人不必改排班密碼
+    syncPortalBar();
   }
   S.lock = d.lock || null;
   S.viewOnly = S.readOnly || !!S.retired || !!(S.lock && S.lock.locked && !S.perms.manage);
@@ -1381,6 +1407,39 @@ function syncSubs(){
     subs[i].style.display = (k==='grant' ? S.isSuper : !!S.perms[k]) ? '' : 'none';
   }
   if($('staffSub') && !(S.boot && S.boot.staffAdmin)) $('staffSub').style.display='none';   // 只有 PHP 版有管理人員功能
+  var pt=S.boot && S.boot.portal;
+  if($('portalSub')){
+    if(!pt) $('portalSub').style.display='none';                     // 只有開了外部入口的 PHP 版才有
+    else {
+      $('portalSubTitle').textContent=pt.memberLabel+'對照';
+      $('portalSubHint').innerHTML='藥師從'+pt.memberLabel+'進入時，用這裡的<b>會員編號</b>找到名單上的本人（'+pt.memberLabel+'的姓名也要和名單相同）。'+
+        '新增排班人員或管理人員後記得來補；清空＝不能從'+pt.memberLabel+'進入。超級管理者帳號從'+pt.adminLabel+'進入，不在這裡。';
+    }
+  }
+}
+/* 從外部入口進來的人：頁面最上面顯示「← 回會員專區／會務後台」 */
+function syncPortalBar(){
+  var pt=S.boot && S.boot.portal, url='', lb='';
+  if(pt && S.via==='member' && pt.memberHome){ url=pt.memberHome; lb=pt.memberLabel; }
+  if(pt && S.via==='admin' && pt.adminHome){ url=pt.adminHome; lb=pt.adminLabel; }
+  $('portalBar').style.display = url ? '' : 'none';
+  if(url){ $('portalBack').href=url; $('portalBack').textContent='← 回'+lb; }
+}
+function escH(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+/* 後臺「會員專區對照」：每位排班人員／管理人員填會員編號，展開時才抓 */
+function loadPortalMap(){
+  $('portalList').textContent='讀取中…';
+  api('portalMap', {token:S.token}).then(function(r){
+    if(!r || !r.ok){ if(r&&r.needLogin){ showLogin(r.msg); return; } $('portalList').textContent=(r&&r.msg)||'讀取失敗'; return; }
+    var done=r.rows.filter(function(x){ return x.no; }).length;
+    $('portalList').innerHTML='<div class="pmsum">已對照 '+done+'／'+r.rows.length+' 人'+(r.fileOk?'':'　⚠ 入口名單檔尚未建立，請通知系統管理者')+'</div>'+
+      r.rows.map(function(x){
+        return '<div class="rrow"><span class="rseq">'+escH(x.seq)+'</span><span class="rnm">'+escH(x.name)+
+          (x.staff?' <span class="rtag">管理人員</span>':'')+'</span>'+
+          '<input class="txt" data-name="'+escH(x.name)+'" value="'+escH(x.no)+'" placeholder="會員編號" maxlength="20" autocomplete="off">'+
+          '<button class="btn ghost pmsave" data-name="'+escH(x.name)+'">儲存</button></div>';
+      }).join('');
+  }).catch(function(e){ $('portalList').textContent='連線失敗：'+(e&&e.message?e.message:e); });
 }
 
 /* 名單（增減排班人員、管理人員、權限授權共用），每次展開時重抓 */
@@ -1396,14 +1455,14 @@ function renderUsers(){
   $('rosterList').innerHTML = r.rows.filter(function(u){ return !(hasStaffAdmin && u.staff); }).map(function(u){
     var tag = u.superAdmin ? '超級管理者' : (u.staff ? '不參與排班' : '');
     var rm = (u.superAdmin || u.staff) ? '' :
-      '<button class="btn ghost rrm" data-name="'+u.name+'">移除</button>';
-    return '<div class="rrow"><span class="rseq">'+u.seq+'</span><span class="rnm">'+u.name+'</span>'+
+      '<button class="btn ghost rrm" data-name="'+escH(u.name)+'">移除</button>';
+    return '<div class="rrow"><span class="rseq">'+escH(u.seq)+'</span><span class="rnm">'+escH(u.name)+'</span>'+
            (tag?'<span class="rtag">'+tag+'</span>':'')+rm+'</div>';
   }).join('') || '（名單是空的）';
   if($('staffList')) $('staffList').innerHTML = r.rows.filter(function(u){ return u.staff; }).map(function(u){
     var tag = u.superAdmin ? '超級管理者' : (u.cfgStaff ? '職務帳號' : '');
-    var rm = (u.superAdmin || u.cfgStaff) ? '' : '<button class="btn ghost srm" data-name="'+u.name+'">移除</button>';
-    return '<div class="rrow"><span class="rseq">'+u.seq+'</span><span class="rnm">'+u.name+(u.title?'（'+u.title+'）':'')+'</span>'+
+    var rm = (u.superAdmin || u.cfgStaff) ? '' : '<button class="btn ghost srm" data-name="'+escH(u.name)+'">移除</button>';
+    return '<div class="rrow"><span class="rseq">'+escH(u.seq)+'</span><span class="rnm">'+escH(u.name)+(u.title?'（'+escH(u.title)+'）':'')+'</span>'+
            (tag?'<span class="rtag">'+tag+'</span>':'')+rm+'</div>';
   }).join('') || '（沒有管理人員）';
   if(r.isSuper){
@@ -1556,6 +1615,7 @@ $('btnImport').onclick=function(){
   var subs=document.querySelectorAll('#admCard details.sub[data-perm]');
   for(var i=0;i<subs.length;i++){
     var k=subs[i].getAttribute('data-perm');
+    if(subs[i].id==='portalSub'){ subs[i].addEventListener('toggle', function(){ if(this.open) loadPortalMap(); }); continue; }
     if(k==='roster'||k==='grant') subs[i].addEventListener('toggle', function(){ if(this.open) loadUsers(); });
     if(k==='brand') subs[i].addEventListener('toggle', function(){ if(this.open) loadBrand(); });
   }
@@ -1606,6 +1666,15 @@ $('staffList').onclick=function(e){
         if(r&&r.ok){ S.cache={}; boot(); loadUsers(); }
       }).catch(function(e){ busy(false); toast('連線失敗：'+(e&&e.message?e.message:e)); });
     });
+};
+$('portalList').onclick=function(e){
+  var b=e.target.closest && e.target.closest('.pmsave'); if(!b) return;
+  var n=b.getAttribute('data-name'), inp=b.parentNode.querySelector('input'), no=(inp&&inp.value||'').trim();
+  busy(true);
+  api('portalSetMap', {token:S.token, name:n, no:no}).then(function(r){
+    busy(false); toast(r&&r.msg?r.msg:'完成');
+    if(r&&r.ok) loadPortalMap();
+  }).catch(function(e){ busy(false); toast('連線失敗：'+(e&&e.message?e.message:e)); });
 };
 $('btnBrandSave').onclick=function(){ saveBrand(brandValues(), '已儲存'); };
 $('btnBrandReset').onclick=function(){
@@ -1713,7 +1782,12 @@ function syncRankOpen(){
 function readSsoReturn(){
   var out={};
   var m=(location.hash||'').match(/[#&]sso_tok=([^&]+)/);
-  if(m){ try{ localStorage.setItem('ucc_tok', decodeURIComponent(m[1])); }catch(e){} out.loggedIn=true; }
+  if(m){
+    try{ localStorage.setItem('ucc_tok', decodeURIComponent(m[1])); }catch(e){} out.loggedIn=true;
+    // 從外部入口（PHP 版：會員專區＝member、會務後台＝admin）進來的，記下來顯示「回…」連結；LINE／Google 快速登入則清掉
+    var pv=(location.hash||'').match(/[#&]p=([a-z]+)/), via=(pv && (pv[1]==='member'||pv[1]==='admin')) ? pv[1] : '';
+    try{ if(via) localStorage.setItem('ucc_via', via); else localStorage.removeItem('ucc_via'); }catch(e){}
+  }
   var q=location.search||'', qm=q.match(/[?&]sso=([a-z]+)/);
   if(qm){ out.kind=qm[1]; var pm=q.match(/[?&]p=([a-z]+)/); out.p=pm?pm[1]:''; var em=q.match(/[?&]m=([a-z]+)/); out.m=em?em[1]:''; }
   if(m||qm){ try{ history.replaceState(null, '', location.pathname); }catch(e){} }
@@ -1728,13 +1802,16 @@ function ssoReturnMessage(){
   if(SSO_RET.kind==='error'){
     var E={expired:'連結已過期，請重新操作', off:'這個登入方式尚未開通', verify:'身分驗證失敗，請再試一次', denied:'這個帳號不能使用快速登入',
            taken:'這個 '+n+' 帳號已綁在另一位藥師名下', locked:'密碼錯誤次數過多，帳號鎖定中，請稍後再試', server:'系統發生錯誤，請稍後再試'};
+    var pl=(S.boot && S.boot.portal && S.boot.portal.memberLabel) || '入口網站', ct=(S.ui && S.ui.contactShort) || '管理者';
+    E.nomember='你的'+pl+'帳號不在排班名單上；若你是排班藥師，請洽'+ct+'補登會員編號';
+    E.mismatch=pl+'的姓名與排班名單不符，請洽'+ct+'確認會員編號';
     return E[SSO_RET.m] || '快速登入失敗';
   }
   return null;
 }
 function boot(){
   $('lastUpd').textContent = CHANGELOG.length ? CHANGELOG[0].d : '';
-  try{ S.token = localStorage.getItem('ucc_tok')||''; }catch(e){}
+  try{ S.token = localStorage.getItem('ucc_tok')||''; S.via = localStorage.getItem('ucc_via')||''; }catch(e){}
   api('getBootstrap').then(function(b){
     S.boot=b;
     applyUi(b.ui);
@@ -1768,6 +1845,16 @@ function boot(){
     $('ssoBox').style.display = sso.length ? '' : 'none';
     $('ssoLine').style.display = sso.indexOf('line')>=0 ? '' : 'none';
     $('ssoGoogle').style.display = sso.indexOf('google')>=0 ? '' : 'none';
+    // 外部入口登入（PHP 版 1.5.0）：登入頁最上面放「從會員專區登入」；passwordLogin=false 時藏掉密碼登入
+    var pt = b.portal || null;
+    $('portalBox').style.display = pt ? '' : 'none';
+    if(pt){
+      $('portalGo').textContent = '從'+pt.memberLabel+'登入';
+      $('portalGo').href = pt.memberLogin || pt.memberHome || '#';
+      $('portalHint').textContent = '用'+pt.memberLabel+'帳號登入，不必另記排班密碼。';
+    }
+    var lbx = document.querySelector('#login .loginbox');
+    if(lbx) lbx.classList.toggle('nopw', !!(pt && !pt.passwordLogin));
     var ssoMsg = ssoReturnMessage();
     if(ssoMsg){ showLogin(ssoMsg); SSO_RET={}; return; }
     if(S.token){

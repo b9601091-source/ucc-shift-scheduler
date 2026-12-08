@@ -4,10 +4,11 @@
 define('UCC', 1);
 error_reporting(E_ALL);
 ini_set('display_errors', '1');
+ini_set('error_log', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ucc_test_error.log');   // 入口亂碼票會 error_log；不寫到 stderr（PowerShell 5.1 部署腳本會把 stderr 當錯誤中止）
 $LIB = dirname(__DIR__) . '/ucc/lib';
 $GLOBALS['UCC_SSO_NO_FILE'] = 1;   // 測試不讀真實的 lib/sso_keys.php（正式金鑰裝好後「沒金鑰」案例才不會假失敗）
 require $LIB . '/' . (is_file($LIB . '/config.php') ? 'config' : 'config.example') . '.php';
-foreach (['core', 'auth', 'sched', 'admin', 'sso'] as $f) require $LIB . '/' . $f . '.php';
+foreach (['core', 'auth', 'sched', 'admin', 'sso', 'portal'] as $f) require $LIB . '/' . $f . '.php';
 date_default_timezone_set(CFG()['TZ']);
 set_error_handler(function ($no, $str, $file, $line) {
   if (!(error_reporting() & $no)) return false;
@@ -476,6 +477,120 @@ ok(icsEsc_("a;b,c\\d\ne") === 'a\;b\,c\\\\d\ne', '跳脫分號逗號反斜線換
 ok(icsText_('2027-02-30', 'pm') === null && icsText_('2027-01-17', 'xx') === null && icsText_('20270117', 'am') === null && icsText_('2027-01-17<x>', 'am') === null, '參數不對回 null');
 foreach (NAMES_ALL_() as $n) if (strpos($pm . $am, $n) !== false) ok(false, '行事曆檔不含姓名', $n);
 ok(true, '行事曆檔不含姓名');
+
+/* ================= 外部入口登入（1.5.0 會員專區／會務後台） ================= */
+echo "=== 外部入口登入\n";
+// 不依賴 config.php 的 PORTAL（開源範本預設關閉）：測試自帶一組設定
+$GLOBALS['UCC_PORTAL_CFG'] = ['enabled' => true, 'memberLogin' => '/member/go.php?to=ucc', 'memberHome' => '/member/', 'memberLabel' => '會員專區',
+  'adminHome' => '/admin/', 'adminLabel' => '會務後台', 'adminAs' => CFG()['ADMIN_NAMES'][0], 'memberDays' => 7, 'adminDays' => 1, 'ticketSec' => 120, 'passwordLogin' => true];
+/** 模擬入口程式簽票（與主機 libs/ucc_portal.php 同一算法） */
+function ptk_($key, $payload, $t = null) {
+  $payload['t'] = $t ?? time(); $payload['x'] = $payload['x'] ?? bin2hex(random_bytes(16));
+  $b = rtrim(strtr(base64_encode(json_encode($payload, JSON_UNESCAPED_UNICODE)), '+/', '-_'), '=');
+  return $b . '.' . hash_hmac('sha256', $b, $key);
+}
+$P = env('2026-12-08');
+$tP = $P->apiLogin(['seq' => 'Z', 'pw' => '0000'])['token'];
+$P->apiImportAll(['token' => $tP, 'data' => gasExport($NAMES, ['116/01'])]);
+$tP = $P->apiLogin(['seq' => 'Z', 'pw' => '0000'])['token'];
+$tPA = $P->apiLogin(['seq' => 'A', 'pw' => '0000'])['token'];
+$P->use_();
+$pf = jdec_(@file_get_contents(portalFile_()));
+ok(preg_match('/^[0-9a-f]{64}$/', $pf['key'] ?? '') === 1 && ($pf['members'] ?? null) === [], '建置時寫出入口名單檔（金鑰＋空名單）', $pf);
+$KEY = $pf['key'];
+$bp = $P->apiGetBootstrap([])['portal'];
+ok($bp['memberLabel'] === portalCfg_()['memberLabel'] && $bp['passwordLogin'] === true && !isset($bp['adminAs']), 'bootstrap 帶入口設定（不含內部帳號設定）', $bp);
+ok(!$P->apiPortalMap(['token' => $tPA])['ok'], '沒有「增減排班人員」權限不能看對照');
+$pm = $P->apiPortalMap(['token' => $tP]);
+ok($pm['ok'] && count($pm['rows']) === 3 && !in_array('會務人員', array_column($pm['rows'], 'name'), true) && $pm['fileOk'] === true, '對照清單＝排班人員（不含超管）', $pm);
+ok($P->apiPortalSetMap(['token' => $tP, 'name' => '王小明', 'no' => ' A-001 '])['ok'], '王小明對照會員編號');
+$P->use_();
+ok(jdec_(file_get_contents(portalFile_()))['members'] === ['A-001'], '入口名單檔同步更新');
+ok(!$P->apiPortalSetMap(['token' => $tP, 'name' => '陳小美', 'no' => 'A-001'])['ok'], '同一會員編號不能對到兩個人');
+ok(!$P->apiPortalSetMap(['token' => $tP, 'name' => '陳小美', 'no' => '<b>'])['ok'], '會員編號格式不對擋下');
+ok(!$P->apiPortalSetMap(['token' => $tP, 'name' => '會務人員', 'no' => 'Z9'])['ok'], '超管帳號不做會員對照');
+ok(!$P->apiPortalSetMap(['token' => $tP, 'name' => '路人甲', 'no' => 'Z9'])['ok'], '名單外的人不能對照');
+// 會員進入
+$P->use_();
+$tk = ptk_($KEY, ['r' => 'm', 'no' => 'A-001', 'n' => '王 小明']);
+$u = portalHandle_($tk);
+ok(strpos($u, 'https://www.example.org/web/ucc/#sso_tok=') === 0 && substr($u, -9) === '&p=member', '會員票 → 帶 token 回首頁、p=member', $u);
+preg_match('/#sso_tok=([^&]+)/', $u, $mm);
+$tokM = rawurldecode($mm[1]);
+ok(tokenName_($tokM) === '王小明' && actorOf_(['token' => $tokM]) === '王小明' && empty($GLOBALS['UCC_VIA']), 'token 是王小明本人、沒有「經由」');
+ok(strpos(portalHandle_($tk), 'm=expired') !== false, '同一張票不能用第二次');
+ok(strpos(portalHandle_(ptk_($KEY, ['r' => 'm', 'no' => 'A-001', 'n' => '王小明'], time() - 500)), 'm=expired') !== false, '過期的票擋下');
+ok(strpos(portalHandle_(ptk_(str_repeat('0', 64), ['r' => 'm', 'no' => 'A-001', 'n' => '王小明'])), 'm=expired') !== false, '金鑰不對的票擋下');
+ok(strpos(portalHandle_(substr($tk, 0, -1) . 'x'), 'm=expired') !== false, '格式不對的票擋下');
+ok(strpos(portalHandle_(ptk_($KEY, ['r' => 'm', 'no' => 'B-002', 'n' => '陳小美'])), 'm=nomember') !== false, '沒對照的會員 → nomember');
+ok(strpos(portalHandle_(ptk_($KEY, ['r' => 'm', 'no' => 'A-001', 'n' => '王大明'])), 'm=mismatch') !== false, '會員編號對到但姓名不符 → mismatch');
+ok(strpos(portalHandle_(ptk_($KEY, ['r' => 'x', 'no' => 'A-001', 'n' => '王小明'])), 'm=expired') !== false, '不認得的角色擋下');
+// 會務後台進入
+$ua = portalHandle_(ptk_($KEY, ['r' => 'a', 'n' => '王 會|務', 'id' => 7]));
+ok(substr($ua, -8) === '&p=admin' && strpos($ua, '#sso_tok=') !== false, '後台票 → p=admin', $ua);
+preg_match('/#sso_tok=([^&]+)/', $ua, $mm);
+$tokA = rawurldecode($mm[1]);
+ok(tokenName_($tokA) === portalCfg_()['adminAs'] && isAdminUser_(tokenName_($tokA)), '後台進來＝超級管理者帳號');
+$r = $P->apiAdminResetPw(['token' => $tokA, 'name' => '陳小美']);
+$P->use_();
+$lg = q1_('SELECT note FROM log ORDER BY id DESC LIMIT 1');
+ok($r['ok'] && strpos($lg['note'], '（經' . portalCfg_()['adminLabel'] . '：王會務#7）') !== false, '後台使用者做的動作，紀錄註明經由誰（含後台編號）', $lg);
+// 審查第 1 項：姓名裡的 | 不能冒充 token 欄位
+ok(!$P->apiRosterAdd(['token' => $tP, 'name' => '會務人員|9e99'])['ok'] && !$P->apiRosterAdd(['token' => $tP, 'name' => '王<b>'])['ok'], '新增排班人員拒收 | < > 等符號');
+$P->use_();
+$forge = '會務人員|9e99|' . (nowMs_() + 86400000); $forge .= '|' . hash_hmac('sha256', $forge, secret_());
+ok(tokenName_($forge) === null, '到期欄不是 13 位數字的 token 一律無效');
+$thrown = false; try { makeToken_('甲|乙'); } catch (Exception $e) { $thrown = true; }
+ok($thrown, '姓名含 | 不發 token');
+// 審查第 3 項：後台代會員登入的工作階段
+$up = portalHandle_(ptk_($KEY, ['r' => 'm', 'no' => 'A-001', 'n' => '王小明', 'by' => 'proxy']));
+preg_match('/#sso_tok=([^&]+)/', $up, $mm);
+$ti = tokenInfo_(rawurldecode($mm[1] ?? ''));
+ok($ti && $ti[0] === '王小明' && strpos($ti[1], '後台代登') !== false, '代登：仍是本人、token 帶「後台代登」', $ti);
+// 審查第 5 項：亂碼票不寫系統紀錄
+$n0 = (int)q1_('SELECT COUNT(*) AS n FROM log')['n'];
+portalHandle_('garbage'); portalHandle_(ptk_(str_repeat('1', 64), ['r' => 'm', 'no' => 'A-001', 'n' => '王小明']));
+ok((int)q1_('SELECT COUNT(*) AS n FROM log')['n'] === $n0, '格式或簽章不對的票不寫系統紀錄');
+// 審查第 4 項：金鑰與名單檔不一致會自己修好
+$pj = jdec_(file_get_contents(portalFile_()));
+file_put_contents(portalFile_(), jenc_(['key' => str_repeat('a', 64), 'members' => []]));
+$P->ensureSetup_();
+$P->use_();
+ok(jdec_(file_get_contents(portalFile_()))['key'] === $KEY && jdec_(file_get_contents(portalFile_()))['members'] === $pj['members'], '名單檔金鑰被換掉 → 下次請求自動改回');
+ok($P->apiAdminResetPw(['token' => $tP, 'name' => '陳小美'])['ok'], '密碼登入的超管也能重設');
+$P->use_();
+$lg2 = q1_('SELECT note FROM log ORDER BY id DESC LIMIT 1');
+ok(strpos($lg2['note'], '經') === false, '一般密碼登入的人做的動作不帶「經由」', $lg2);
+ok(tokenName_($tP) === '會務人員', '舊格式（兩段）token 照樣有效');
+$parts = explode('|', $tokA); $parts[2] = '別人';
+ok(tokenName_(implode('|', $parts)) === null, '竄改「經由」→ token 失效');
+// 管理人員也能對照
+ok($P->apiStaffAdd(['token' => $tP, 'name' => '鄭大同', 'title' => '常務'])['ok'] && $P->apiPortalSetMap(['token' => $tP, 'name' => '鄭大同', 'no' => 'C3'])['ok'], '管理人員可以對照');
+$P->use_();
+ok(strpos(portalHandle_(ptk_($KEY, ['r' => 'm', 'no' => 'C3', 'n' => '鄭大同'])), '&p=member') !== false, '管理人員從會員專區進入');
+// 備份與移除
+$ex = $P->apiExportAll(['token' => $tP]);
+ok(isset($ex['data']['props']['PORTAL_MAP']) && strpos($ex['data']['props']['PORTAL_MAP'], 'A-001') !== false && !isset($ex['data']['props']['PORTAL_KEY']), '備份含對照、不含入口金鑰');
+ok($P->apiRosterRemove(['token' => $tP, 'name' => '王小明'])['ok'], '移除王小明');
+$P->use_();
+ok(!isset(portalMap_()['王小明']) && jdec_(file_get_contents(portalFile_()))['members'] === ['C3'], '移除人員一併清對照、名單檔同步');
+ok(strpos(portalHandle_(ptk_($KEY, ['r' => 'm', 'no' => 'A-001', 'n' => '王小明'])), 'm=nomember') !== false, '移除後不能再從會員專區進入');
+ok($P->apiStaffRemove(['token' => $tP, 'name' => '鄭大同'])['ok'], '移除管理人員');
+$P->use_();
+ok(portalMap_() === [] && jdec_(file_get_contents(portalFile_()))['members'] === [], '管理人員移除也清對照');
+$I3 = env('2026-12-08');
+$tI3 = $I3->apiLogin(['seq' => 'Z', 'pw' => '0000'])['token'];
+$I3->apiImportAll(['token' => $tI3, 'data' => $ex['data']]);
+$I3->use_();
+ok(portalMap_()['王小明'] === 'A-001' && jdec_(file_get_contents(portalFile_()))['members'] === ['A-001', 'C3'], '匯入備份還原對照並重寫名單檔');
+@unlink(portalFile_());
+$I3->ensureSetup_();
+ok(is_file(portalFile_()), '名單檔被刪掉 → 下次請求自動重寫');
+ok(strpos($I3->diagText_(), 'portal = 開啟，對照 2 人') !== false, '診斷頁列出入口狀態');
+$I4 = env('2026-12-08');
+$I4->apiImportAll(['token' => $I4->apiLogin(['seq' => 'Z', 'pw' => '0000'])['token'], 'data' => gasExport(['王小明', '冒|名'], ['116/01'])]);
+$I4->use_();
+ok(in_array('冒名', rosterNames_(), true) && !in_array('冒|名', rosterNames_(), true), '匯入時去掉姓名裡的 |', rosterNames_());
 
 foreach (Env::$all as $e) { foreach (glob($e->dir . '/*') as $f) @unlink($f); @rmdir($e->dir); }
 echo "通過 {$PASS}／失敗 {$FAILS}\n";

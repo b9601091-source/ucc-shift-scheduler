@@ -23,22 +23,34 @@ function setUser_($name, $fields) {
   x_('INSERT INTO users (name, pw_hash, perms, updated) VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET pw_hash = excluded.pw_hash, perms = excluded.perms, updated = excluded.updated',
      [$name, (string)$u['pw_hash'], (string)$u['perms'], nowStr_()]);
 }
-function makeToken_($name, $days = null) {
-  $body = $name . '|' . (nowMs_() + ($days ?: CFG()['TOKEN_DAYS']) * 86400000);
+/** $via（1.5.0）：從外部入口進來時記「經由誰」（例：會務後台：某某），之後這個 token 做的每個動作都會在紀錄備註帶上 */
+function makeToken_($name, $days = null, $via = '') {
+  if (strpos((string)$name, '|') !== false) throw new Exception('姓名含有不允許的字元「|」，請洽管理者');   // 1.5.0 審查：防止姓名裡的 | 冒充欄位
+  $body = $name . '|' . (int)(nowMs_() + ($days ?: CFG()['TOKEN_DAYS']) * 86400000);
+  $via = str_replace('|', '', (string)$via);
+  if ($via !== '') $body .= '|' . $via;
   return $body . '|' . hash_hmac('sha256', $body, secret_());
 }
-/** token 有效就回姓名，否則 null */
-function tokenName_($token) {
+/** token 有效就回 [姓名, 經由]，否則 null */
+function tokenInfo_($token) {
   $t = (string)$token;
   $i = strrpos($t, '|');
   if ($t === '' || $i === false) return null;
   $body = substr($t, 0, $i); $sig = substr($t, $i + 1);
   if (!hash_equals(hash_hmac('sha256', $body, secret_()), $sig)) return null;
   $parts = explode('|', $body);
-  if (count($parts) !== 2 || (float)$parts[1] < nowMs_()) return null;
-  return $parts[0];
+  if ((count($parts) !== 2 && count($parts) !== 3) || !preg_match('/^\d{13}$/', $parts[1]) || (float)$parts[1] < nowMs_()) return null;
+  return [$parts[0], $parts[2] ?? ''];
 }
-function actorOf_($p) { return tokenName_($p['token'] ?? ''); }
+/** token 有效就回姓名，否則 null */
+function tokenName_($token) { $x = tokenInfo_($token); return $x ? $x[0] : null; }
+function actorOf_($p) {
+  $x = tokenInfo_($p['token'] ?? '');
+  unset($GLOBALS['UCC_VIA']);
+  if (!$x) return null;
+  if ($x[1] !== '') $GLOBALS['UCC_VIA'] = $x[1];
+  return $x[0];
+}
 function needLogin_() { return ['ok' => false, 'needLogin' => true, 'msg' => '登入已過期，請重新登入']; }
 
 /* ---- 名單 ---- */

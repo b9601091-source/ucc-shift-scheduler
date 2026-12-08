@@ -75,6 +75,7 @@ function withLock_($fn) {
 }
 function log_($action, $month = '', $iso = '', $shift = '', $name = '', $note = '') {
   $sh = $shift === 'am' ? CFG()['UI']['shifts']['am']['label'] : ($shift === 'pm' ? CFG()['UI']['shifts']['pm']['label'] : '');
+  if (!empty($GLOBALS['UCC_VIA'])) $note = trim($note . '（經' . $GLOBALS['UCC_VIA'] . '）');   // 1.5.0：從外部入口進來的人做的動作
   try { x_('INSERT INTO log (ts, action, month, iso, shift, name, note) VALUES (?,?,?,?,?,?,?)', [nowStr_(), $action, (string)$month, (string)$iso, $sh, (string)$name, (string)$note]); } catch (Throwable $e) { }
 }
 
@@ -250,6 +251,7 @@ function ensureSetup_() {
     log_('建立初始月份', encodeMonth_($roc, $m), '', '', '系統', 'SETUP_ROSTER ' . count($order) . ' 人');
   }
   applyOpenDayBatches_();
+  if (function_exists('portalOn_') && portalOn_()) portalSync_();   // 1.5.0 入口名單檔：不見、金鑰或名單和資料庫不一致就重寫（一致時只讀檔比對）
 }
 
 /* ================= 診斷 ================= */
@@ -268,6 +270,7 @@ function diagText_() {
     'time = ' . nowStr_(), 'months = ' . implode('、', listMonths_())];
   foreach (['months', 'slots', 'roster', 'notes', 'open_days', 'users', 'sso', 'log'] as $t) $o[] = $t . ' = ' . q1_("SELECT COUNT(*) AS n FROM $t")['n'] . ' 列';
   $o[] = 'sso_enabled = ' . (implode('、', ssoEnabled_()) ?: '無');
+  if (function_exists('portalOn_')) $o[] = 'portal = ' . (portalOn_() ? '開啟，對照 ' . count(portalActiveMap_()) . ' 人，名單檔' . (is_file(portalFile_()) ? '有' : '無') : '關閉');
   $lk = lockState_(); $o[] = 'lock = ' . ($lk['locked'] ? $lk['month'] : '無');
   return implode("\n", $o) . "\n";
 }

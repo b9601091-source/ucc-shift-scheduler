@@ -4,7 +4,7 @@
  * 換組織只改這個檔；lib/ 其他檔案與 index.html 不含任何組織字串。 */
 if (!defined('UCC')) { http_response_code(404); exit; }
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 const SCHEMA_VERSION = 1;
 
 /** 頁尾「更新紀錄」：每則＝粗體標題＋一句話；同日彙整一則，新的在上 */
@@ -34,6 +34,15 @@ function CFG() {
     // 「我的班 → 📅 加入行事曆」：title 的 {班別} 換成早班／晚班；時間取 UI.shifts 的 hours；enabled=false 就不顯示
     'CAL' => ['enabled' => true, 'title' => '假日急診 {班別}', 'location' => '',   // location 例：○○醫院
               'note' => '班表異動以排班系統為準；取消或換班請自行刪除這個行程。'],
+
+    // 外部入口登入（1.5.0，選用）：同一台主機上已有會員系統時，由它確認身分後簽一次性票導到 sso.php?portal=…，
+    // 會員不必另記排班密碼（驗票與名單在 lib/portal.php；入口程式讀 data/portal.json 的金鑰）。沒有這種入口就保持 enabled=false。
+    'PORTAL' => ['enabled' => false,
+      'memberLogin' => '/member/go.php?to=ucc', 'memberHome' => '/member/', 'memberLabel' => '會員專區',
+      'adminHome' => '/admin/', 'adminLabel' => '管理後台',
+      'adminAs' => '會務人員',     // 從管理後台進來＝以這個帳號（要在 ADMIN_NAMES 或 STAFF_ACCOUNTS）登入
+      'memberDays' => 7, 'adminDays' => 1, 'ticketSec' => 120,
+      'passwordLogin' => true],   // false＝登入頁只留入口按鈕
 
     // 超級管理者：全部後臺功能＋唯一能「授權」的人（順位裡的姓名或會務帳號名稱皆可）
     'ADMIN_NAMES' => ['會務人員'],
